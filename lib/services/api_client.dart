@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:myportofolio_mobile/config.dart';
+import 'package:myportofolio_mobile/models/education.dart';
 import 'package:myportofolio_mobile/models/project.dart';
 
 /// Exception thrown when an API request returns a non-2xx status code.
@@ -45,11 +46,7 @@ class ApiClient {
   }) async {
     final response = await _client.post(
       _uri('/api/v1/projects/'),
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json; charset=UTF-8',
-        'Authorization': 'Token $token',
-      },
+      headers: _jsonHeaders(token),
       body: jsonEncode(project.toJson()),
     );
     _ensureSuccess(response);
@@ -57,6 +54,47 @@ class ApiClient {
     final decoded =
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     return Project.fromJson(decoded);
+  }
+
+  /// Public `GET /api/v1/education/`; no token is needed to read.
+  Future<List<Education>> getEducation() async {
+    final response = await _client.get(
+      _uri('/api/v1/education/'),
+      headers: const {'Accept': 'application/json'},
+    );
+    _ensureSuccess(response);
+
+    final decoded =
+        jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
+    return decoded
+        .map((item) => Education.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Authenticated `POST /api/v1/education/` that returns the saved entry.
+  Future<Education> createEducation(
+    Education education, {
+    required String token,
+  }) async {
+    final response = await _client.post(
+      _uri('/api/v1/education/'),
+      headers: _jsonHeaders(token),
+      body: jsonEncode(education.toJson()),
+    );
+    _ensureSuccess(response);
+
+    final decoded =
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return Education.fromJson(decoded);
+  }
+
+  /// Authenticated `DELETE /api/v1/education/<id>/`.
+  Future<void> deleteEducation(int id, {required String token}) async {
+    final response = await _client.delete(
+      _uri('/api/v1/education/$id/'),
+      headers: {'Accept': 'application/json', 'Authorization': 'Token $token'},
+    );
+    _ensureSuccess(response);
   }
 
   Future<String> obtainToken(String username, String password) async {
@@ -81,6 +119,12 @@ class ApiClient {
     );
     _ensureSuccess(response);
   }
+
+  Map<String, String> _jsonHeaders(String token) => {
+    'Accept': 'application/json',
+    'Content-Type': 'application/json; charset=UTF-8',
+    'Authorization': 'Token $token',
+  };
 
   void _ensureSuccess(http.Response response) {
     if (response.statusCode >= 200 && response.statusCode < 300) {
