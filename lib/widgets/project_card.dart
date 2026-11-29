@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:myportofolio_mobile/screens/education_form.dart';
-import 'package:myportofolio_mobile/screens/education_list.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
 import 'package:myportofolio_mobile/screens/menu.dart';
 import 'package:myportofolio_mobile/screens/project_form.dart';
 import 'package:myportofolio_mobile/screens/project_list_screen.dart';
@@ -48,8 +48,8 @@ class ItemCard extends StatelessWidget {
 
     _showSnackBar(context, 'You pressed the ${item.name} button!');
 
-    // Adding a project needs an authenticated user.
-    if (item.name == 'Add Project') {
+    // Write screens need an authenticated user.
+    if (item.name == 'Add Project' || item.name == 'Add Education') {
       if (!await ensureLoggedIn(context)) return;
       if (!context.mounted) return;
     }
@@ -59,7 +59,7 @@ class ItemCard extends StatelessWidget {
       'View Projects' => const ProjectListScreen(),
       'Add Project' => const ProjectFormPage(),
       'Add Education' => const EducationFormPage(),
-      'View Education' => const EducationListPage(),
+      'View Education' => const EducationListScreen(),
       'Add Skill' => const SkillFormPage(),
       'View Skills' => const SkillListPage(),
       _ => null,
