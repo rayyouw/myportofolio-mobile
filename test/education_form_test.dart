@@ -1,19 +1,37 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:myportofolio_mobile/main.dart';
 import 'package:myportofolio_mobile/screens/education_form.dart';
-import 'package:myportofolio_mobile/state/education_store.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
 import 'package:myportofolio_mobile/widgets/date_field.dart';
 
 import 'helpers/fake_api.dart';
 
-/// Pumps the form on a tall surface so every field is on screen.
-Future<void> pumpForm(WidgetTester tester) async {
+void useTallSurface(WidgetTester tester) {
   tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(const MaterialApp(home: EducationFormPage()));
+}
+
+/// Pumps the form on a tall surface so every field is on screen.
+Future<void> pumpForm(
+  WidgetTester tester, {
+  ApiClient? api,
+  String? token = 'test-token',
+}) async {
+  useTallSurface(tester);
+  await tester.pumpWidget(
+    providedApp(
+      api ?? fakeApiClient(),
+      const EducationFormPage(),
+      token: token,
+    ),
+  );
 }
 
 Future<void> pickDate(WidgetTester tester, String label) async {
@@ -23,81 +41,95 @@ Future<void> pickDate(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> fillValidForm(WidgetTester tester) async {
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Institution'),
+    'Universitas Indonesia',
+  );
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Degree'),
+    'Bachelor of Computer Science',
+  );
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Courses'),
+    'PBP, , SDA ',
+  );
+  await pickDate(tester, 'Start Date');
+  await pickDate(tester, 'End Date');
+}
+
 void main() {
-  setUp(educationStore.clear);
+  final year = DateTime.now().year;
 
   testWidgets('Save with empty input shows an error next to each field', (
     tester,
   ) async {
-    await pumpForm(tester);
+    final requests = <http.Request>[];
+    await pumpForm(tester, api: fakeApiClient(requests: requests));
 
     await tester.tap(find.text('Save'));
     await tester.pump();
 
     expect(find.text('Institution is required.'), findsOneWidget);
-    expect(find.text('Major is required.'), findsOneWidget);
+    expect(find.text('Degree is required.'), findsOneWidget);
     expect(find.text('Pick the start date.'), findsOneWidget);
     expect(find.text('Pick the end date.'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
-    expect(educationStore.items, isEmpty);
+    expect(requests, isEmpty);
   });
 
-  testWidgets('whitespace-only input is rejected', (tester) async {
+  testWidgets('whitespace-only input and invalid URLs are rejected', (
+    tester,
+  ) async {
     await pumpForm(tester);
 
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Institution'),
       '   ',
     );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Thumbnail URL (Optional)'),
+      'not a url',
+    );
     await tester.tap(find.text('Save'));
     await tester.pump();
 
     expect(find.text('Institution is required.'), findsOneWidget);
+    expect(
+      find.text('Enter a valid URL starting with http:// or https://'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('invalid GPA is rejected', (tester) async {
-    await pumpForm(tester);
-
-    await tester.enterText(find.widgetWithText(TextFormField, 'GPA'), '4.5');
-    await tester.tap(find.text('Save'));
-    await tester.pump();
-
-    expect(find.text('GPA must be between 0.00 and 4.00.'), findsOneWidget);
-  });
-
-  testWidgets('valid input shows the summary dialog and resets the form', (
+  testWidgets('valid input is POSTed with the token as snake_case JSON', (
     tester,
   ) async {
-    await pumpForm(tester);
+    final requests = <http.Request>[];
+    await pumpForm(tester, api: fakeApiClient(requests: requests));
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Institution'),
-      'Universitas Indonesia',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Major'),
-      'Computer Science',
-    );
-    await tester.enterText(find.widgetWithText(TextFormField, 'GPA'), '3.75');
-    await pickDate(tester, 'Start Date');
-    await pickDate(tester, 'End Date');
-
+    await fillValidForm(tester);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(find.text('Education added successfully!'), findsOneWidget);
-    expect(find.text('Institution: Universitas Indonesia'), findsOneWidget);
-    expect(find.text('Major: Computer Science'), findsOneWidget);
-    expect(find.text('GPA: 3.75'), findsOneWidget);
-    expect(educationStore.items, hasLength(1));
+    expect(find.text('Period: $year - $year'), findsOneWidget);
+    expect(find.text('Courses: PBP, SDA'), findsOneWidget);
 
-    await tester.tap(find.text('OK'));
+    final post = requests.single;
+    expect(post.method, 'POST');
+    expect(post.url.path, '/api/v1/education/');
+    expect(post.headers['Authorization'], 'Token test-token');
+    final body = jsonDecode(post.body) as Map<String, dynamic>;
+    expect(body.containsKey('id'), isFalse);
+    expect(body['institution'], 'Universitas Indonesia');
+    expect(body['degree'], 'Bachelor of Computer Science');
+    expect(body['courses'], ['PBP', 'SDA']);
+    expect(body['thumbnail'], '');
+
+    // "Add Another" closes the dialog and clears the form.
+    await tester.tap(find.text('Add Another'));
     await tester.pumpAndSettle();
-
     expect(find.byType(AlertDialog), findsNothing);
-    // The form is cleared, and the saved entry is listed below it.
-    expect(find.text('Saved Education (1)'), findsOneWidget);
-    expect(find.text('Universitas Indonesia'), findsOneWidget);
     expect(
       tester
           .widget<TextFormField>(
@@ -109,16 +141,20 @@ void main() {
     );
   });
 
-  testWidgets('"Still studying here" removes the end date requirement', (
+  testWidgets('"Still studying here" sends an ongoing "Now" period', (
     tester,
   ) async {
-    await pumpForm(tester);
+    final requests = <http.Request>[];
+    await pumpForm(tester, api: fakeApiClient(requests: requests));
 
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Institution'),
-      'SMA Negeri 1',
+      'Universitas Indonesia',
     );
-    await tester.enterText(find.widgetWithText(TextFormField, 'Major'), 'IPA');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Degree'),
+      'Computer Science',
+    );
     await pickDate(tester, 'Start Date');
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pump();
@@ -126,15 +162,81 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Education added successfully!'), findsOneWidget);
+    expect(find.text('Period: $year - Now'), findsOneWidget);
+    expect(jsonDecode(requests.single.body)['period'], '$year - Now');
+  });
+
+  testWidgets('a revoked token clears the session and asks to log in again', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    await pumpForm(
+      tester,
+      api: fakeApiClient(requests: requests),
+      token: 'revoked-token',
+    );
+
+    await fillValidForm(tester);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    // 401 -> session cleared (logout called) -> login screen pushed.
     expect(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.textContaining('Present'),
-      ),
+      find.text('Your session has expired. Please log in again.'),
       findsOneWidget,
     );
-    expect(educationStore.items.single.isOngoing, isTrue);
+    expect(find.widgetWithText(ElevatedButton, 'Login'), findsOneWidget);
+    expect(requests.map((r) => r.url.path), contains('/api/v1/auth/logout/'));
+
+    await logIn(tester);
+
+    // After a fresh login the POST is retried with the new token.
+    expect(find.text('Education added successfully!'), findsOneWidget);
+    final posts = requests.where(
+      (r) => r.method == 'POST' && r.url.path == '/api/v1/education/',
+    );
+    expect(posts.map((r) => r.headers['Authorization']), [
+      'Token revoked-token',
+      'Token test-token',
+    ]);
+  });
+
+  testWidgets('cancelling the re-login keeps the form and its input', (
+    tester,
+  ) async {
+    await pumpForm(tester, token: 'revoked-token');
+
+    await fillValidForm(tester);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EducationFormPage), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Universitas Indonesia'), findsOneWidget);
+  });
+
+  testWidgets('a 403 from the server is shown in an error SnackBar', (
+    tester,
+  ) async {
+    final api = ApiClient(
+      client: MockClient(
+        (_) async => http.Response('{"detail":"Forbidden"}', 403),
+      ),
+      baseUrl: 'http://test',
+    );
+    await pumpForm(tester, api: api);
+
+    await fillValidForm(tester);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Only the portfolio owner can add education (403).'),
+      findsOneWidget,
+    );
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('leaving with unsaved input asks for confirmation', (
@@ -158,22 +260,25 @@ void main() {
     expect(find.byType(EducationFormPage), findsOneWidget);
   });
 
-  testWidgets('home card and drawer open the education pages', (tester) async {
-    tester.view.physicalSize = const Size(800, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('home card and drawer require a login for Add Education', (
+    tester,
+  ) async {
+    useTallSurface(tester);
     await tester.pumpWidget(MyApp(apiClient: fakeApiClient()));
 
-    // Action card -> form (push), system back -> home.
+    // Action card -> login screen first, then the form.
     await tester.tap(find.text('Add Education'));
     await tester.pumpAndSettle();
+    expect(find.text('Add Education Form'), findsNothing);
+    await logIn(tester);
     expect(find.text('Add Education Form'), findsOneWidget);
+
+    // System back -> home.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Welcome to MyPortfolio Mobile!'), findsOneWidget);
 
-    // Drawer -> form, then drawer -> Home.
+    // Already logged in: the drawer opens the form directly.
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Add Education'));
@@ -197,7 +302,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
-      await tester.pumpWidget(const MaterialApp(home: EducationFormPage()));
+      await tester.pumpWidget(
+        providedApp(fakeApiClient(), const EducationFormPage()),
+      );
 
       await tester.scrollUntilVisible(
         find.text('Save'),

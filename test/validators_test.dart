@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:myportofolio_mobile/utils/formatters.dart';
 import 'package:myportofolio_mobile/utils/validators.dart';
 
 void main() {
@@ -44,19 +45,26 @@ void main() {
     });
   });
 
-  group('gpa', () {
-    test('accepts empty and values from 0 to 4', () {
-      expect(Validators.gpa(''), isNull);
-      expect(Validators.gpa('0'), isNull);
-      expect(Validators.gpa('3.75'), isNull);
-      expect(Validators.gpa('3,75'), isNull);
-      expect(Validators.gpa('4.00'), isNull);
+  group('courses', () {
+    test('accepts empty input and normal course names', () {
+      expect(Validators.courses(''), isNull);
+      expect(Validators.courses('PBP, SDA'), isNull);
     });
 
-    test('rejects non-numbers and out-of-range values', () {
-      expect(Validators.gpa('abc'), isNotNull);
-      expect(Validators.gpa('4.5'), isNotNull);
-      expect(Validators.gpa('-1'), isNotNull);
+    test('rejects a course longer than 255 characters', () {
+      expect(Validators.courses('PBP, ${'x' * 256}'), isNotNull);
+    });
+  });
+
+  group('formatters', () {
+    test('formatPeriod uses years and "Now" for ongoing education', () {
+      expect(formatPeriod(DateTime(2022, 7), DateTime(2025, 6)), '2022 - 2025');
+      expect(formatPeriod(DateTime(2025, 8), null), '2025 - Now');
+    });
+
+    test('parseCourses trims and drops empty entries', () {
+      expect(parseCourses(' PBP, ,SDA ,'), ['PBP', 'SDA']);
+      expect(parseCourses(''), isEmpty);
     });
   });
 
