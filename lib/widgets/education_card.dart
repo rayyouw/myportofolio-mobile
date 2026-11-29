@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:myportofolio_mobile/models/education.dart';
 
-/// Card summarising one [Education] entry, with an optional delete button.
+/// Card summarising one [Education] entry in the education list.
 class EducationCard extends StatelessWidget {
-  final Education education;
-  final VoidCallback? onDelete;
+  const EducationCard({super.key, required this.education, this.onTap});
 
-  const EducationCard({super.key, required this.education, this.onDelete});
+  final Education education;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final gpa = education.gpa;
     return Card(
       child: ListTile(
         leading: const CircleAvatar(
@@ -18,19 +17,14 @@ class EducationCard extends StatelessWidget {
           foregroundColor: Colors.white,
           child: Icon(Icons.school),
         ),
-        title: Text(education.institution),
-        subtitle: Text(
-          '${education.level} - ${education.major}\n${education.period}'
-          '${gpa == null ? '' : '\nGPA ${gpa.toStringAsFixed(2)}'}',
+        title: Text(
+          education.institution,
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
+        subtitle: Text('${education.degree}\n${education.period}'),
         isThreeLine: true,
-        trailing: onDelete == null
-            ? null
-            : IconButton(
-                tooltip: 'Delete',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: onDelete,
-              ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
       ),
     );
   }
