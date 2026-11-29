@@ -1,30 +1,44 @@
-import 'package:myportofolio_mobile/utils/formatters.dart';
+import 'package:json_annotation/json_annotation.dart';
 
-/// One education entry of the portfolio owner.
+part 'education.g.dart';
+
+/// Education entry synchronized with the Django REST Framework API
+/// (`/api/v1/education/`).
+@JsonSerializable(fieldRename: FieldRename.snake)
 class Education {
-  final String institution;
-  final String level;
-  final String major;
-  final DateTime startDate;
-
-  /// `null` while the education is still ongoing.
-  final DateTime? endDate;
-  final double? gpa;
-  final String description;
-
   const Education({
     required this.institution,
-    required this.level,
-    required this.major,
-    required this.startDate,
-    this.endDate,
-    this.gpa,
-    this.description = '',
+    required this.degree,
+    required this.period,
+    this.courses = const [],
+    this.thumbnail = '',
+    this.order = 0,
+    this.id,
   });
 
-  bool get isOngoing => endDate == null;
+  factory Education.fromJson(Map<String, dynamic> json) =>
+      _$EducationFromJson(json);
 
-  /// Human readable period, e.g. `1 Aug 2023 - Present`.
-  String get period =>
-      '${formatDate(startDate)} - ${endDate == null ? 'Present' : formatDate(endDate!)}';
+  /// Primary key assigned by Django; never sent when creating an entry.
+  @JsonKey(includeToJson: false)
+  final int? id;
+  final String institution;
+
+  /// Degree or study program, e.g. `Bachelor of Computer Science`.
+  final String degree;
+
+  /// Human readable period, e.g. `2025 - Now`.
+  final String period;
+  @JsonKey(defaultValue: <String>[])
+  final List<String> courses;
+
+  /// Optional logo URL; Django stores an empty string when it is not set.
+  @JsonKey(defaultValue: '')
+  final String thumbnail;
+
+  /// Display order used by the Django `Meta.ordering`.
+  @JsonKey(defaultValue: 0)
+  final int order;
+
+  Map<String, dynamic> toJson() => _$EducationToJson(this);
 }
