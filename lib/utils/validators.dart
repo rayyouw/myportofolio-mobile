@@ -1,3 +1,5 @@
+import 'package:myportofolio_mobile/utils/formatters.dart';
+
 /// Signature shared by all form validators in the app.
 typedef Validator = String? Function(String? value);
 
@@ -47,14 +49,13 @@ class Validators {
     return valid ? null : 'Enter a valid URL starting with http:// or https://';
   }
 
-  /// Accepts an optional GPA between 0.00 and 4.00 (comma or dot decimal).
-  static String? gpa(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) return null;
-    final number = double.tryParse(text.replaceAll(',', '.'));
-    if (number == null) return 'GPA must be a number, e.g. 3.75.';
-    if (number < 0 || number > 4) return 'GPA must be between 0.00 and 4.00.';
-    return null;
+  /// Accepts optional comma separated course names of at most 255
+  /// characters each (the length of Django's course `CharField`).
+  static String? courses(String? value) {
+    final tooLong = parseCourses(value ?? '').where((c) => c.length > 255);
+    return tooLong.isEmpty
+        ? null
+        : 'Each course must be at most 255 characters.';
   }
 
   /// Checks that a date was picked.

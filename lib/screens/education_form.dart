@@ -1,93 +1,126 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:myportofolio_mobile/models/education.dart';
-import 'package:myportofolio_mobile/screens/education_list.dart';
-import 'package:myportofolio_mobile/state/education_store.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/utils/formatters.dart';
 import 'package:myportofolio_mobile/utils/validators.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/date_field.dart';
-import 'package:myportofolio_mobile/widgets/education_card.dart';
 import 'package:myportofolio_mobile/widgets/form_text_field.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
+import 'package:provider/provider.dart';
 
-/// Screen with a form for adding an education entry to the portfolio.
+/// Screen with a form that creates an education entry through the REST API.
+///
+/// Callers open it behind `ensureLoggedIn(context)`; saving runs through
+/// [runAuthenticated], which re-prompts the login when the token is no
+/// longer valid. When [returnsToList] is true (opened from the list screen)
+/// the form pops with `true` after a successful save so the list refreshes;
+/// otherwise "View List" replaces the form with a freshly loaded list.
 class EducationFormPage extends StatefulWidget {
-  const EducationFormPage({super.key});
+  const EducationFormPage({super.key, this.returnsToList = false});
+
+  final bool returnsToList;
 
   @override
   State<EducationFormPage> createState() => _EducationFormPageState();
 }
 
 class _EducationFormPageState extends State<EducationFormPage> {
-  static const int _descriptionLimit = 300;
-
   final _formKey = GlobalKey<FormState>();
 
   final _institutionController = TextEditingController();
-  final _majorController = TextEditingController();
-  final _gpaController = TextEditingController();
-  final _descriptionController = TextEditingController();
+  final _degreeController = TextEditingController();
+  final _coursesController = TextEditingController();
+  final _thumbnailController = TextEditingController();
 
-  final List<String> _levels = ['High School', 'D3', 'S1', 'S2', 'S3'];
-  String _level = 'S1';
   DateTime? _startDate;
   DateTime? _endDate;
   bool _ongoing = false;
-
-  /// Changing the key rebuilds the dropdown so it returns to its default.
-  int _resetCount = 0;
+  bool _isSubmitting = false;
 
   /// True once the user has typed or picked anything.
   bool get _isDirty =>
       _institutionController.text.isNotEmpty ||
-      _majorController.text.isNotEmpty ||
-      _gpaController.text.isNotEmpty ||
-      _descriptionController.text.isNotEmpty ||
+      _degreeController.text.isNotEmpty ||
+      _coursesController.text.isNotEmpty ||
+      _thumbnailController.text.isNotEmpty ||
       _startDate != null ||
       _endDate != null ||
-      _ongoing ||
-      _level != 'S1';
+      _ongoing;
 
   @override
   void dispose() {
     _institutionController.dispose();
-    _majorController.dispose();
-    _gpaController.dispose();
-    _descriptionController.dispose();
+    _degreeController.dispose();
+    _coursesController.dispose();
+    _thumbnailController.dispose();
     super.dispose();
   }
 
   void _resetForm() {
     _formKey.currentState!.reset();
     _institutionController.clear();
-    _majorController.clear();
-    _gpaController.clear();
-    _descriptionController.clear();
+    _degreeController.clear();
+    _coursesController.clear();
+    _thumbnailController.clear();
     setState(() {
-      _level = 'S1';
       _startDate = null;
       _endDate = null;
       _ongoing = false;
-      _resetCount++;
     });
   }
 
-  void _save() {
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: Colors.red),
+      );
+  }
+
+  Education _buildEducation() {
+    return Education(
+      institution: _institutionController.text.trim(),
+      degree: _degreeController.text.trim(),
+      period: formatPeriod(_startDate!, _ongoing ? null : _endDate),
+      courses: parseCourses(_coursesController.text),
+      thumbnail: _thumbnailController.text.trim(),
+    );
+  }
+
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final gpaText = _gpaController.text.trim();
-    final education = Education(
-      institution: _institutionController.text.trim(),
-      level: _level,
-      major: _majorController.text.trim(),
-      startDate: _startDate!,
-      endDate: _ongoing ? null : _endDate,
-      gpa: gpaText.isEmpty ? null : double.parse(gpaText.replaceAll(',', '.')),
-      description: _descriptionController.text.trim(),
-    );
-    educationStore.add(education);
+    final api = context.read<ApiClient>();
+    final education = _buildEducation();
+    setState(() => _isSubmitting = true);
+    Education? created;
+    try {
+      created = await runAuthenticated(
+        context,
+        (token) => api.createEducation(education, token: token),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _showError(switch (e.statusCode) {
+        400 => 'The server rejected the data (400): ${e.message}',
+        403 => 'Only the portfolio owner can add education (403).',
+        _ => 'Failed to save education (${e.statusCode}).',
+      });
+    } catch (_) {
+      if (!mounted) return;
+      _showError('Could not reach the server.');
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+    if (mounted && created != null) await _showSuccessDialog(created);
+  }
 
-    showDialog(
+  Future<void> _showSuccessDialog(Education education) {
+    return showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Education added successfully!'),
@@ -96,37 +129,36 @@ class _EducationFormPageState extends State<EducationFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Institution: ${education.institution}'),
-                Text('Level: ${education.level}'),
-                Text('Major: ${education.major}'),
+                Text('Degree: ${education.degree}'),
                 Text('Period: ${education.period}'),
                 Text(
-                  'GPA: ${education.gpa == null ? '-' : education.gpa!.toStringAsFixed(2)}',
-                ),
-                Text(
-                  'Description: ${education.description.isEmpty ? '-' : education.description}',
+                  'Courses: ${education.courses.isEmpty ? '-' : education.courses.join(', ')}',
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              child: const Text('View List'),
+              child: const Text('Add Another'),
               onPressed: () {
                 Navigator.pop(dialogContext);
                 _resetForm();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const EducationListPage(),
-                  ),
-                );
               },
             ),
             TextButton(
-              child: const Text('OK'),
+              child: const Text('View List'),
               onPressed: () {
                 Navigator.pop(dialogContext);
-                _resetForm();
+                if (widget.returnsToList) {
+                  Navigator.pop(context, true);
+                } else {
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const EducationListScreen(),
+                    ),
+                  );
+                }
               },
             ),
           ],
@@ -191,45 +223,19 @@ class _EducationFormPageState extends State<EducationFormPage> {
                   onChanged: (_) => setState(() {}),
                   validator: Validators.combine([
                     Validators.required('Institution'),
-                    Validators.length('Institution', min: 2, max: 100),
+                    Validators.length('Institution', min: 2, max: 255),
                   ]),
                 ),
 
-                // === Level ===
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey(_resetCount),
-                    decoration: InputDecoration(
-                      labelText: 'Education Level',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(5.0),
-                      ),
-                    ),
-                    initialValue: _level,
-                    items: _levels
-                        .map(
-                          (level) => DropdownMenuItem(
-                            value: level,
-                            child: Text(level),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (String? newValue) {
-                      setState(() => _level = newValue!);
-                    },
-                  ),
-                ),
-
-                // === Major ===
+                // === Degree ===
                 FormTextField(
-                  label: 'Major',
-                  hint: 'Example: Computer Science',
-                  controller: _majorController,
+                  label: 'Degree',
+                  hint: 'Example: Bachelor of Computer Science',
+                  controller: _degreeController,
                   onChanged: (_) => setState(() {}),
                   validator: Validators.combine([
-                    Validators.required('Major'),
-                    Validators.length('Major', min: 2, max: 100),
+                    Validators.required('Degree'),
+                    Validators.length('Degree', min: 2, max: 255),
                   ]),
                 ),
 
@@ -269,33 +275,27 @@ class _EducationFormPageState extends State<EducationFormPage> {
                   },
                 ),
 
-                // === GPA ===
+                // === Courses ===
                 FormTextField(
-                  label: 'GPA',
-                  hint: 'Optional, 0.00 - 4.00',
-                  controller: _gpaController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                  ],
+                  label: 'Courses',
+                  hint: 'Optional, comma separated: PBP, SDA, Basis Data',
+                  controller: _coursesController,
+                  maxLines: 3,
                   onChanged: (_) => setState(() {}),
-                  validator: Validators.gpa,
+                  validator: Validators.courses,
                 ),
 
-                // === Description ===
+                // === Thumbnail ===
                 FormTextField(
-                  label: 'Description',
-                  hint: 'Optional: achievements, activities, thesis topic',
-                  controller: _descriptionController,
-                  maxLines: 4,
-                  maxLength: _descriptionLimit,
+                  label: 'Thumbnail URL (Optional)',
+                  hint: 'https://example.com/logo.png',
+                  controller: _thumbnailController,
+                  keyboardType: TextInputType.url,
                   onChanged: (_) => setState(() {}),
-                  validator: Validators.length(
-                    'Description',
-                    max: _descriptionLimit,
-                  ),
+                  validator: Validators.combine([
+                    Validators.length('Thumbnail URL', max: 200),
+                    Validators.url,
+                  ]),
                 ),
 
                 // === Buttons ===
@@ -305,7 +305,9 @@ class _EducationFormPageState extends State<EducationFormPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       OutlinedButton(
-                        onPressed: _isDirty ? _resetForm : null,
+                        onPressed: _isDirty && !_isSubmitting
+                            ? _resetForm
+                            : null,
                         child: const Text('Reset'),
                       ),
                       const SizedBox(width: 12),
@@ -315,42 +317,23 @@ class _EducationFormPageState extends State<EducationFormPage> {
                             Colors.indigo,
                           ),
                         ),
-                        onPressed: _save,
-                        child: const Text(
-                          'Save',
-                          style: TextStyle(color: Colors.white),
-                        ),
+                        onPressed: _isSubmitting ? null : _submit,
+                        child: _isSubmitting
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Save',
+                                style: TextStyle(color: Colors.white),
+                              ),
                       ),
                     ],
                   ),
-                ),
-                // === Saved entries ===
-                ListenableBuilder(
-                  listenable: educationStore,
-                  builder: (context, _) {
-                    final items = educationStore.items;
-                    if (items.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 16, 8, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Text(
-                              'Saved Education (${items.length})',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          for (var i = 0; i < items.length; i++)
-                            EducationCard(
-                              education: items[i],
-                              onDelete: () => educationStore.removeAt(i),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
                 ),
               ],
             ),
